@@ -1,43 +1,63 @@
 import {
-  KLASSES, SETSTANDEN, KRUISWEDSTRIJDEN, pouleGroottes, loot, pouleStand, handicap, selectie, finaleSchema,
+  KLASSEMENTEN, SETSTANDEN, KRUISWEDSTRIJDEN, DUBBEL_KRUISWEDSTRIJDEN, pouleGroottes, dubbelPouleGroottes, loot, pouleStand,
+  handicap, dubbelHandicap, selectie, finaleSchema, dubbelSchema,
 } from './rules.js';
-import { Store, maakOpslag } from './store.js';
+import { Store, maakOpslag, verschuifSeizoen } from './store.js';
 
 // ---------------------------------------------------------------- instellingen
 const RONDES = {
   voorronde: { titel: 'Voorronde', avond: 'Avond 1 · iedereen tegen iedereen in poules' },
   finale: { titel: 'Finale', avond: 'Avond 2 · 2 poules van 4, daarna halve finales, finale, kleine finale en plaatsen 5–8' },
   troostfinale: { titel: 'Troostfinale', avond: 'Avond 2 · gelijktijdig met de finale, voor wie niet bij de 8 finalisten zit' },
+  dubbel: { titel: 'Dubbeltornooi', avond: 'Eén speelavond · eerst poules, daarna directe uitschakeling' },
 };
-const NAV = [
+const NAV_START = [
+  ['start', 'Tornooien', 'Alle seizoenen'],
   ['spelers', 'Spelers', 'Clublijst en klassement'],
+];
+const NAV_DUBBEL = [['dubbel', 'Dubbeltornooi', 'Ploegen, poules, uitslagen']];
+const NAV_ENKEL = [
   ['voorronde', 'Voorronde', 'Avond 1'],
   ['selectie', 'Selectie finale', 'Beste 8 na de voorronde'],
   ['finale', 'Finale', 'Avond 2'],
   ['troostfinale', 'Troostfinale', 'Avond 2'],
 ];
 const SUBS = [['deelnemers', 'Deelnemers'], ['poules', 'Poules maken'], ['uitslagen', 'Uitslagen']];
+const SUBS_DUBBEL = [['ploegen', 'Ploegen'], ['poules', 'Poules maken'], ['uitslagen', 'Uitslagen']];
+const MAAND = ['jan', 'feb', 'mrt', 'apr', 'mei', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec'];
 const AANTAL_FINALISTEN = 8;
 
 const ui = {
-  scherm: 'spelers',
-  sub: { voorronde: 'deelnemers', finale: 'deelnemers', troostfinale: 'deelnemers' },
-  pouleTab: { voorronde: 0, finale: 0, troostfinale: 0 },
+  scherm: 'start',
+  sub: { voorronde: 'deelnemers', finale: 'deelnemers', troostfinale: 'deelnemers', dubbel: 'ploegen' },
+  pouleTab: { voorronde: 0, finale: 0, troostfinale: 0, dubbel: 0 },
   bewerk: null,
+  spelerSeizoen: null, // seizoen-id voor het scherm Spelers (standaard het huidige)
+  nieuwTornooi: false,
+  bewerkTornooi: null,
+  indeling: 'auto', // dubbel: 'auto' of 'hand'
+  aantalPoules: null, // dubbel, handmatig
+  selectie: [], // dubbel, handmatig: aangeduide ploegen
 };
 let store;
 
 // ---------------------------------------------------------------- hulpjes
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const komma = (x, d = 2) => (Number.isFinite(x) ? x.toFixed(d).replace('.', ',') : '–');
-const naam = (id) => store.speler(id).naam;
-const kl = (id) => store.speler(id).klassement;
+const naam = (id) => store.deelnemerNaam(id);
+const kl = (id) => (store.isPloeg(id) ? '' : store.speler(id).klassement);
+const inTornooi = () => !!store.tornooi;
+const isDubbel = () => !!store.tornooi && store.tornooi.type === 'dubbel';
+function datumTekst(d) {
+  if (!d) return 'geen datum';
+  return `${Number(d.slice(8, 10))} ${MAAND[Number(d.slice(5, 7)) - 1]} ${d.slice(0, 4)}`;
+}
 const vink = '<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M2.5 7.5l3 3 6-7" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const prullenbak = '<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>';
 
 function pouleNaam(soort, i) {
   if (soort === 'voorronde') return `Poule ${i + 1}`;
-  if (soort === 'finale') return `Poule ${'AB'.charAt(i)}`;
+  if (soort === 'finale' || soort === 'dubbel') return `Poule ${'ABCDEFGH'.charAt(i)}`;
   return `Troostpoule ${i + 1}`;
 }
 
@@ -72,13 +92,22 @@ function isVerouderd(ronde) {
   const poules = store.poules(ronde.id);
   if (!poules.length) return false;
   const inPoules = poules.flatMap((p) => p.spelers).sort();
-  const deel = store.deelnemers(ronde.id).slice().sort();
+  const deel = (ronde.soort === 'dubbel' ? store.ploegen().map((p) => p.id) : store.deelnemers(ronde.id)).slice().sort();
   return inPoules.length !== deel.length || inPoules.some((x, i) => x !== deel[i]);
 }
 
 function handicapTekst(a, b) {
+  if (isDubbel()) {
+    const pa = store.ploeg(a), pb = store.ploeg(b);
+    if (!pa || !pb) return ['', ''];
+    const k = (id) => store.speler(id).klassement;
+    const h = dubbelHandicap([k(pa.spelerA), k(pa.spelerB)], [k(pb.spelerA), k(pb.spelerB)]);
+    if (h.onbekend || !h.punten) return ['', ''];
+    const t = `(handicap ${h.punten})`;
+    return h.zwakste === 'a' ? [t, ''] : ['', t];
+  }
   const h = handicap(store.speler(a), store.speler(b), store.regels);
-  if (h.onbekend) return ['(handicap ?)', '(handicap ?)'];
+  if (h.onbekend) return ['', ''];
   if (!h.punten) return ['', ''];
   const t = `(handicap ${h.punten})`;
   return h.zwakste === 'a' ? [t, ''] : ['', t];
@@ -103,12 +132,18 @@ function navHtml() {
     <button class="nav-knop" data-actie="ga" data-scherm="${id}" aria-label="${label}" ${ui.scherm === id ? 'aria-current="page"' : ''}>
       <span class="nr">${nr}</span><span class="tekst">${label}<span class="sub">${sub}</span></span>
     </button>`;
+  const t = store.tornooi;
+  const lijst = t ? (t.type === 'dubbel' ? NAV_DUBBEL : NAV_ENKEL) : NAV_START;
+  const kop = t ? `
+    <button class="terug-knop" data-actie="naar-start" aria-label="Alle tornooien"><span aria-hidden="true">←</span><span class="tekst"> Alle tornooien</span></button>
+    <div class="tornooi-kop"><small class="type">${t.type === 'dubbel' ? 'DUBBEL' : 'ENKEL'}</small><b>${esc(t.naam)}</b><small>Seizoen ${esc(store.seizoen.naam)} · ${datumTekst(t.datum)}</small></div>` : '';
   return `
     <div class="logo">
       <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="12" fill="none" stroke="#F08C2E" stroke-width="2.5"/><circle cx="14" cy="14" r="4" fill="#F08C2E"/></svg>
-      <div><b>${esc(store.tornooi.naam)}</b><small>Seizoen ${esc(store.seizoen.naam)}</small></div>
+      <div><b>Clubtornooien</b><small>Tafeltennis</small></div>
     </div>
-    ${NAV.map((n, i) => knop(n, i + 1)).join('')}
+    ${kop}
+    ${lijst.map((n, i) => knop(n, i + 1)).join('')}
     <div class="onder">
       ${knop(['backup', 'Back-up', 'Bewaren en terugzetten'], '⤓')}
       <div class="voet">Werkt offline · gegevens staan op deze tablet</div>
@@ -116,7 +151,9 @@ function navHtml() {
 }
 
 function schermHtml() {
+  if (!inTornooi() && !['start', 'spelers', 'backup'].includes(ui.scherm)) ui.scherm = 'start';
   switch (ui.scherm) {
+    case 'start': return startHtml();
     case 'spelers': return spelersHtml();
     case 'selectie': return selectieHtml();
     case 'backup': return backupHtml();
@@ -125,12 +162,19 @@ function schermHtml() {
 }
 
 // ---- 1. spelers
-function klassementOpties(reeks, huidig) {
-  return KLASSES[reeks].map((k) => `<option value="${k}" ${k === huidig ? 'selected' : ''}>${k}</option>`).join('');
+function klassementOpties(huidig) {
+  return KLASSEMENTEN.map((k) => `<option value="${k}" ${k === huidig ? 'selected' : ''}>${k}</option>`).join('');
 }
 
 function spelersHtml() {
-  const spelers = store.spelers();
+  const huidig = store.huidigSeizoen;
+  if (!ui.spelerSeizoen || !store.seizoenVan(ui.spelerSeizoen)) ui.spelerSeizoen = huidig.id;
+  const seizoen = store.seizoenVan(ui.spelerSeizoen);
+  const vorig = store.vorigSeizoen(seizoen.id);
+  const spelers = store.spelers(seizoen.id);
+  const namen = new Set(store.seizoenen().map((x) => x.naam));
+  [verschuifSeizoen(huidig.naam, -1), huidig.naam, verschuifSeizoen(huidig.naam, 1)].forEach((n) => namen.add(n));
+  const seizoenOpties = [...namen].sort().map((n) => `<option value="${n}" ${n === seizoen.naam ? 'selected' : ''}>${n}${n === huidig.naam ? ' (huidig)' : ''}</option>`).join('');
   const rijen = spelers.map((s) => {
     const naamCel = ui.bewerk === s.id
       ? `<form data-form="hernoem" data-id="${s.id}" style="display:flex;gap:8px">
@@ -143,27 +187,28 @@ function spelersHtml() {
     return `
       <div class="rij spelers-grid">
         ${naamCel}
-        <select data-wijzig="klassement" data-id="${s.id}" aria-label="Klassement van ${esc(s.naam)}">${klassementOpties(s.reeks, s.klassement)}</select>
-        <select data-wijzig="reeks" data-id="${s.id}" aria-label="Reeks van ${esc(s.naam)}">
-          <option value="H" ${s.reeks === 'H' ? 'selected' : ''}>Heren</option>
-          <option value="D" ${s.reeks === 'D' ? 'selected' : ''}>Dames</option>
-        </select>
+        <span style="display:flex;align-items:center;gap:8px"><select data-wijzig="klassement" data-id="${s.id}" aria-label="Klassement van ${esc(s.naam)} in ${seizoen.naam}">${klassementOpties(s.klassement)}</select>${store.heeftEigenKlassement(s.id, seizoen.id) ? '' : '<small class="stil">overgenomen</small>'}</span>
+        <span class="stil">${vorig ? store.klassementVan(s.id, vorig.id) : '–'}</span>
         <span class="r"><button class="icoon-knop" data-actie="verwijder-speler" data-id="${s.id}" aria-label="${esc(s.naam)} verwijderen">${prullenbak}</button></span>
       </div>`;
   }).join('');
   return `
     <div class="kopregel"><div>
       <h1>Spelers</h1>
-      <p class="uitleg">${spelers.length} spelers in de clublijst · deelnemers kies je per ronde · klassement geldt voor seizoen ${esc(store.seizoen.naam)}</p>
+      <p class="uitleg">${spelers.length} spelers in de clublijst · iedereen speelt met het herenklassement</p>
     </div></div>
+    <div class="balk">
+      <label class="vet" style="display:flex;align-items:center;gap:12px">Klassement voor seizoen
+        <select data-wijzig="speler-seizoen">${seizoenOpties}</select></label>
+      <span class="stil">${seizoen.id === huidig.id ? 'Nieuwe spelers en wijzigingen gelden standaard voor het huidige seizoen.' : 'Zonder eigen klassement neemt de app dat van het vorige seizoen over.'}</span>
+    </div>
     <form class="balk toevoegen" data-form="speler-toevoegen">
       <label>Naam<input type="text" name="naam" placeholder="Voornaam Achternaam" autocomplete="off" required></label>
-      <label>Reeks<select name="reeks" data-wijzig="nieuwe-reeks"><option value="H">Heren</option><option value="D">Dames</option></select></label>
-      <label>Klassement<select name="klassement">${klassementOpties('H', 'NG')}</select></label>
+      <label>Klassement<select name="klassement">${klassementOpties('NG')}</select></label>
       <button class="knop primair">+ Speler toevoegen</button>
     </form>
     <div class="kaart">
-      <div class="rij-kop spelers-grid"><span>Naam</span><span>Klassement</span><span>Reeks</span><span></span></div>
+      <div class="rij-kop spelers-grid"><span>Naam</span><span>Klassement ${esc(seizoen.naam)}</span><span>${vorig ? `Vorig seizoen (${esc(vorig.naam)})` : 'Vorig seizoen'}</span><span></span></div>
       ${rijen || '<div class="leeg">Nog geen spelers. Voeg hierboven een speler toe, of laad voorbeeldgegevens via Back-up.</div>'}
     </div>`;
 }
@@ -172,10 +217,11 @@ function spelersHtml() {
 function rondeHtml(soort) {
   const ronde = store.ronde(soort);
   const sub = ui.sub[soort];
-  const tabs = SUBS.map(([id, label]) => `<button role="tab" class="tab" aria-selected="${sub === id}" data-actie="sub" data-soort="${soort}" data-sub="${id}">${label}</button>`).join('');
+  const tabs = (soort === 'dubbel' ? SUBS_DUBBEL : SUBS).map(([id, label]) => `<button role="tab" class="tab" aria-selected="${sub === id}" data-actie="sub" data-soort="${soort}" data-sub="${id}">${label}</button>`).join('');
   let inhoud = '';
   if (sub === 'deelnemers') inhoud = deelnemersHtml(soort, ronde);
-  if (sub === 'poules') inhoud = poulesHtml(soort, ronde);
+  if (sub === 'ploegen') inhoud = ploegenHtml(ronde);
+  if (sub === 'poules') inhoud = soort === 'dubbel' ? dubbelPoulesHtml(ronde) : poulesHtml(soort, ronde);
   if (sub === 'uitslagen') inhoud = uitslagenHtml(soort, ronde);
   return `
     <div class="kopregel">
@@ -225,6 +271,7 @@ function deelnemersHtml(soort, ronde) {
 }
 
 function groottesVoor(soort, ronde, n) {
+  if (soort === 'dubbel') return n >= 2 ? dubbelPouleGroottes(n, ronde.maxPoule) : null;
   if (soort === 'finale') return n === AANTAL_FINALISTEN ? [4, 4] : null;
   return pouleGroottes(n, ronde.maxPoule);
 }
@@ -270,18 +317,26 @@ function uitslagenHtml(soort, ronde) {
   const poules = store.poules(ronde.id);
   if (!poules.length) return '<div class="let-op" role="status">Er zijn nog geen poules geloot voor deze ronde. Ga naar <strong>Poules maken</strong>.</div>';
   const standen = poules.map(standVan);
-  const metKo = soort === 'finale' && poules.length === 2;
+  const metKo = (soort === 'finale' || soort === 'dubbel') && poules.length === 2;
   let tab = ui.pouleTab[soort];
   if (tab > poules.length || (tab === poules.length && !metKo)) tab = ui.pouleTab[soort] = 0;
   const pillen = poules.map((p, i) => `<button class="pil" data-actie="pouletab" data-soort="${soort}" data-i="${i}" aria-pressed="${tab === i}">${esc(p.naam)} <span class="st">· ${standen[i].open ? `${standen[i].open} open` : 'klaar'}</span></button>`);
   let schema = null;
   if (metKo) {
-    schema = finaleSchema(standen[0], standen[1], store.kruisUitslagen(ronde.id));
+    schema = (soort === 'dubbel' ? dubbelSchema : finaleSchema)(standen[0], standen[1], store.kruisUitslagen(ronde.id));
+    const totaal = Object.keys(schema.wedstrijden).length;
     const klaar = Object.values(schema.wedstrijden).filter((w) => w.winnaar).length;
-    pillen.push(`<button class="pil" data-actie="pouletab" data-soort="${soort}" data-i="${poules.length}" aria-pressed="${tab === poules.length}">Halve finales en finales <span class="st">· ${klaar}/6</span></button>`);
+    pillen.push(`<button class="pil" data-actie="pouletab" data-soort="${soort}" data-i="${poules.length}" aria-pressed="${tab === poules.length}">${soort === 'dubbel' ? 'Halve finales en finale' : 'Halve finales en finales'} <span class="st">· ${klaar}/${totaal}</span></button>`);
   }
+  let noot = '';
+  if (soort === 'dubbel' && poules.length === 1) {
+    noot = standen[0].klaar
+      ? `<div class="info" role="status">Eén poule: deze stand is de eindstand. Winnaar: <strong>${esc(naam(standen[0].rijen[0].id))}</strong>.</div>`
+      : '<div class="info" role="status">Eén poule: de stand van de poule is meteen de eindstand van het dubbeltornooi.</div>';
+  }
+  if (soort === 'dubbel' && poules.length > 2) noot = '<div class="let-op" role="status">Meer dan 2 poules: de kwartfinales zijn nog niet beschikbaar in de app (open punt). Noteer de uitschakeling voorlopig op papier.</div>';
   const inhoud = tab === poules.length ? kruisHtml(ronde, schema, standen) : pouleUitslagHtml(poules[tab], standen[tab]);
-  return `<div class="pillen">${pillen.join('')}</div>${inhoud}`;
+  return `<div class="pillen">${pillen.join('')}</div>${noot}${inhoud}`;
 }
 
 function naamHtml(id, winnaar, hc) {
@@ -302,7 +357,7 @@ function pouleUitslagHtml(poule, stand) {
     const kanHoger = r.gelijk && k > 0 && stand.rijen[k - 1].gelijk && stand.rijen[k - 1].punten === r.punten;
     return `<div class="rij stand-grid">
       <span class="vet">${r.rang}</span>
-      <span style="display:flex;align-items:center;gap:8px;min-width:0"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500">${esc(naam(r.id))}</span>
+      <span style="display:flex;align-items:center;gap:8px;min-width:0">${store.isPloeg(r.id) ? `<span style="display:flex;flex-direction:column;font-weight:500;line-height:1.3">${naam(r.id).split(' / ').map(esc).join('<br>')}</span>` : `<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500">${esc(naam(r.id))}</span>`}
         ${kanHoger ? `<button class="knop klein" data-actie="hoger" data-poule="${poule.id}" data-id="${r.id}" aria-label="${esc(naam(r.id))} hoger zetten">▲ hoger</button>` : ''}</span>
       <span class="r stil">${r.gespeeld}</span>
       <span class="r stil">${r.setsGewonnen}-${r.setsVerloren}</span>
@@ -321,7 +376,7 @@ function pouleUitslagHtml(poule, stand) {
       </section>
       <section class="kaart smal" aria-label="Stand">
         <div class="kaart-kop donker"><span>Stand ${esc(poule.naam)}</span><small>${stand.open ? `${stand.open} wedstrijden open` : 'afgewerkt'}</small></div>
-        <div class="rij-kop stand-grid"><span>#</span><span>Speler</span><span class="r">Gesp.</span><span class="r">Sets</span><span class="r">Punten</span></div>
+        <div class="rij-kop stand-grid"><span>#</span><span>${isDubbel() ? 'Ploeg' : 'Speler'}</span><span class="r">Gesp.</span><span class="r">Sets</span><span class="r">Punten</span></div>
         ${rijen}
         <div class="rij" style="font-size:13px;color:var(--inkt-2);line-height:1.5;display:block">Per wedstrijd 5 punten: 3-0 = 5/0, 3-1 = 4/1, 3-2 = 3/2. Gelijk: onderling resultaat, dan setverhouding.</div>
         ${gelijk}${beslist}
@@ -331,7 +386,8 @@ function pouleUitslagHtml(poule, stand) {
 
 function kruisHtml(ronde, schema, standen) {
   const nogOpen = standen.some((s) => s.open);
-  const kaarten = KRUISWEDSTRIJDEN.map((def) => {
+  const dubbel = ronde.soort === 'dubbel';
+  const kaarten = (dubbel ? DUBBEL_KRUISWEDSTRIJDEN : KRUISWEDSTRIJDEN).map((def) => {
     const w = schema.wedstrijden[def.soort];
     const bekend = w.a != null && w.b != null;
     const huidig = w.setsA != null ? [w.setsA, w.setsB] : null;
@@ -341,8 +397,8 @@ function kruisHtml(ronde, schema, standen) {
     return `<div class="ko">
       <div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline"><span class="vet">${def.titel}</span><span class="stil" style="font-size:13px">${def.uitleg}</span></div>
       <div style="display:flex;flex-direction:column;gap:2px">${lijn(w.a, w.winnaar === w.a && w.a != null, ha, reserve[0])}${lijn(w.b, w.winnaar === w.b && w.b != null, hb, reserve[1])}</div>
-      <div class="scores">${scoreKnoppen(huidig, 'kruis', `data-soort="${def.soort}"`, !bekend)}</div>
-      ${w.verouderd ? '<div class="let-op" style="font-size:13px">De poulestand is veranderd: de vorige uitslag hoort bij andere spelers. Vul opnieuw in.</div>' : ''}
+      <div class="scores">${scoreKnoppen(huidig, 'kruis', `data-soort="${def.soort}" data-ronde="${ronde.soort}"`, !bekend)}</div>
+      ${w.verouderd ? `<div class="let-op" style="font-size:13px">De poulestand is veranderd: de vorige uitslag hoort bij andere ${dubbel ? 'ploegen' : 'spelers'}. Vul opnieuw in.</div>` : ''}
     </div>`;
   }).join('');
   const eind = schema.eindstand.map((r) => `
@@ -351,7 +407,7 @@ function kruisHtml(ronde, schema, standen) {
     ${nogOpen ? '<div class="let-op" role="status">Poule A of B is nog niet afgewerkt. De kruiswedstrijden volgen de huidige stand.</div>' : ''}
     <div class="twee">
       <div class="ko-grid groot">${kaarten}</div>
-      <section class="kaart smal" aria-label="Eindstand"><div class="kaart-kop donker"><span>Eindstand finale</span></div>${eind}</section>
+      <section class="kaart smal" aria-label="Eindstand"><div class="kaart-kop donker"><span>${dubbel ? 'Eindstand dubbel' : 'Eindstand finale'}</span></div>${eind}</section>
     </div>`;
 }
 
@@ -406,6 +462,218 @@ function selectieHtml() {
     </div>`;
 }
 
+// ---- startscherm
+function statusVan(t) {
+  const vorige = store.tornooiId;
+  store.kies(t.id);
+  try {
+    if (t.type === 'dubbel') {
+      const ronde = store.ronde('dubbel');
+      const poules = store.poules(ronde.id);
+      const n = store.ploegen().length;
+      if (poules.length === 2) {
+        const s = dubbelSchema(standVan(poules[0]), standVan(poules[1]), store.kruisUitslagen(ronde.id));
+        if (s.eindstand[0].id) return `Afgewerkt · winnaar ${naam(s.eindstand[0].id)}`;
+      }
+      if (poules.length === 1) { const st = standVan(poules[0]); if (st.klaar && st.rijen.length) return `Afgewerkt · winnaar ${naam(st.rijen[0].id)}`; }
+      if (poules.length) return `${n} ploegen · poules bezig`;
+      return n ? `${n} ploegen geregistreerd` : 'Nog niet gestart';
+    }
+    const fin = store.ronde('finale'), voor = store.ronde('voorronde');
+    const fp = store.poules(fin.id);
+    if (fp.length === 2) {
+      const s = finaleSchema(standVan(fp[0]), standVan(fp[1]), store.kruisUitslagen(fin.id));
+      if (s.eindstand[0].id) return `Afgewerkt · winnaar ${naam(s.eindstand[0].id)}`;
+      return 'Finale bezig';
+    }
+    if (store.poules(voor.id).length) return 'Voorronde bezig';
+    const d = store.deelnemers(voor.id).length;
+    return d ? `${d} deelnemers aangeduid` : 'Nog niet gestart';
+  } finally { store.kies(vorige); }
+}
+
+function tornooiFormHtml(t) {
+  const huidig = store.huidigSeizoen.naam;
+  const namen = new Set(store.seizoenen().map((x) => x.naam));
+  [verschuifSeizoen(huidig, -1), huidig, verschuifSeizoen(huidig, 1)].forEach((n) => namen.add(n));
+  const bewerk = !!t;
+  return `
+    <form class="kaart tornooi-form" data-form="tornooi" ${bewerk ? `data-id="${t.id}"` : ''}>
+      <h2>${bewerk ? 'Tornooi wijzigen' : 'Nieuw tornooi'}</h2>
+      <div class="velden">
+        <label>Naam<input type="text" name="naam" value="${bewerk ? esc(t.naam) : ''}" placeholder="bv. Dubbeltornooi" autocomplete="off" required></label>
+        <label>Datum (speelavond)<input type="date" name="datum" value="${bewerk && t.datum ? t.datum : ''}"></label>
+        ${bewerk ? '' : `<label>Type<select name="type"><option value="enkel">Enkel</option><option value="dubbel">Dubbel</option></select></label>
+        <label>Seizoen (bepaalt het klassement)<select name="seizoen">${[...namen].sort().map((n) => `<option value="${n}" ${n === huidig ? 'selected' : ''}>${n}</option>`).join('')}</select></label>`}
+      </div>
+      <div class="knoppen"><button type="button" class="knop" data-actie="annuleer-tornooi">Annuleren</button><button class="knop primair">${bewerk ? 'Bewaren' : 'Tornooi aanmaken'}</button></div>
+    </form>`;
+}
+
+function startHtml() {
+  const lijst = store.tornooien();
+  const kaarten = lijst.map((t) => {
+    if (ui.bewerkTornooi === t.id) return tornooiFormHtml(t);
+    const d = t.datum;
+    return `<div class="kaart tornooi-kaart">
+      <div class="datum"><b>${d ? Number(d.slice(8, 10)) : '–'}</b><small>${d ? `${MAAND[Number(d.slice(5, 7)) - 1]} ${d.slice(0, 4)}` : 'geen datum'}</small></div>
+      <div class="info-blok">
+        <div><span class="titel">${esc(t.naam)}</span> <span class="badge ${t.type === 'dubbel' ? 'dubbel' : 'enkel'}">${t.type === 'dubbel' ? 'Dubbel' : 'Enkel'}</span></div>
+        <span class="stil">Seizoen ${esc((store.seizoenVan(t.seizoenId) || {}).naam || '')} · ${esc(statusVan(t))}</span>
+      </div>
+      <div class="knoppen">
+        <button class="knop klein" data-actie="bewerk-tornooi" data-id="${t.id}">Wijzig</button>
+        <button class="knop klein gevaar" data-actie="verwijder-tornooi" data-id="${t.id}">Verwijderen</button>
+        <button class="knop primair" data-actie="open-tornooi" data-id="${t.id}">Openen →</button>
+      </div>
+    </div>`;
+  }).join('');
+  return `
+    <div class="kopregel">
+      <div><h1>Tornooien</h1><p class="uitleg">Alle tornooien van alle seizoenen, het laatste bovenaan.</p></div>
+      <button class="knop primair" data-actie="nieuw-tornooi">+ Nieuw tornooi</button>
+    </div>
+    ${ui.nieuwTornooi ? tornooiFormHtml(null) : ''}
+    ${kaarten || '<div class="kaart leeg">Nog geen tornooien. Tik op <strong>+ Nieuw tornooi</strong>.</div>'}`;
+}
+
+// ---- dubbel: ploegen en poules
+function ploegTotaal(p) {
+  return [p.spelerA, p.spelerB].map((id) => KLASSEMENTEN.length - 1 - KLASSEMENTEN.indexOf(store.speler(id).klassement)).reduce((a, b) => a + b, 0);
+}
+
+function ploegenHtml(ronde) {
+  const ploegen = store.ploegen();
+  const bezet = new Set(ploegen.flatMap((p) => [p.spelerA, p.spelerB]));
+  const vrij = store.spelers().filter((s) => !bezet.has(s.id));
+  const opties = `<option value="">Kies een speler</option>${vrij.map((s) => `<option value="${s.id}">${esc(s.naam)} (${s.klassement})</option>`).join('')}`;
+  const n = ploegen.length;
+  const hint = n < 2 ? 'minstens 2 ploegen nodig' : n <= 5 ? '1 poule, de stand is de eindstand' : n <= 8 ? '2 poules, daarna halve finales en finale' : 'meer dan 8 ploegen: kies zelf de poulegrootte';
+  const kaarten = ploegen.map((p, i) => `
+    <div class="ploeg">
+      <span class="ploeg-nr">${i + 1}</span>
+      <span class="namen"><span><b>${esc(store.speler(p.spelerA).naam)}</b> <span class="kl">${store.speler(p.spelerA).klassement}</span></span><span><b>${esc(store.speler(p.spelerB).naam)}</b> <span class="kl">${store.speler(p.spelerB).klassement}</span></span></span>
+      <span class="stil" style="font-size:13px;white-space:nowrap" title="Handicapwaarde van de ploeg">waarde ${ploegTotaal(p)}</span>
+      <button class="icoon-knop" data-actie="verwijder-ploeg" data-id="${p.id}" aria-label="Ploeg ${i + 1} verwijderen">${prullenbak}</button>
+    </div>`).join('');
+  return `
+    <form class="balk ploeg-form" data-form="ploeg">
+      <label>Speler 1<select name="a" required>${opties}</select></label>
+      <label>Speler 2<select name="b" required>${opties}</select></label>
+      <button class="knop primair">+ Ploeg toevoegen</button>
+    </form>
+    <div class="kopregel" style="align-items:center">
+      <div class="vet" style="font-size:17px">${n} ploegen geregistreerd <span class="stil" style="font-weight:400;font-size:15px">· ${hint}</span></div>
+      <button class="knop primair" data-actie="sub" data-soort="dubbel" data-sub="poules">Naar poules maken →</button>
+    </div>
+    ${isVerouderd(ronde) ? '<div class="let-op" role="status">De ploegen zijn gewijzigd sinds de poules gemaakt werden. Maak de poules opnieuw.</div>' : ''}
+    ${n ? `<div class="ploegen-grid">${kaarten}</div>` : '<div class="kaart leeg">Nog geen ploegen. Kies hierboven twee spelers.</div>'}
+    <p class="stil" style="margin:0;font-size:13px">Handicap: NG = 0, E6 = 1, E4 = 2 … A = 17. Per ploeg worden beide waarden opgeteld; het verschil tussen twee ploegen ÷ 4, afgerond (0,5 wordt 1), is de voorsprong per set voor de zwakste ploeg.</p>`;
+}
+
+function aantalPoulesHand(ronde) {
+  const poules = store.poules(ronde.id);
+  if (ui.aantalPoules) return ui.aantalPoules;
+  if (poules.length) return poules.length;
+  const g = dubbelPouleGroottes(store.ploegen().length, ronde.maxPoule);
+  return Math.max(1, g.length);
+}
+function huidigeGroepen(ronde, n) {
+  const poules = store.poules(ronde.id);
+  const geldig = new Set(store.ploegen().map((p) => p.id));
+  return Array.from({ length: n }, (_, i) => (poules[i] ? poules[i].spelers.filter((id) => geldig.has(id)) : []));
+}
+function zetDubbelPoules(ronde, groepen) {
+  store.zetPoules(ronde.id, groepen, (i) => pouleNaam('dubbel', i));
+  store.d.wedstrijden.filter((w) => w.rondeId === ronde.id && w.pouleId == null).forEach((w) => store.zetKruisUitslag(ronde.id, w.soort, null, null, null, null));
+  ui.pouleTab.dubbel = 0;
+}
+function bevestigWissen(ronde) {
+  const kruis = store.d.wedstrijden.some((w) => w.rondeId === ronde.id && w.pouleId == null);
+  if (!store.heeftUitslagen(ronde.id) && !kruis) return true;
+  return confirm('Er zijn al uitslagen ingevoerd. Een poule wijzigen wist alle uitslagen van dit dubbeltornooi. Doorgaan?');
+}
+
+function dubbelPoulesHtml(ronde) {
+  const ploegen = store.ploegen();
+  const poules = store.poules(ronde.id);
+  const modus = `<div class="tabs" role="tablist" aria-label="Manier van indelen" style="align-self:flex-start">
+      <button role="tab" class="tab" aria-selected="${ui.indeling === 'auto'}" data-actie="indeling" data-mode="auto">Automatisch loten</button>
+      <button role="tab" class="tab" aria-selected="${ui.indeling === 'hand'}" data-actie="indeling" data-mode="hand">Handmatig indelen</button>
+    </div>`;
+  if (ui.indeling === 'auto') {
+    const n = ploegen.length;
+    const groottes = groottesVoor('dubbel', ronde, n);
+    const maten = n > 8 ? `<span class="vet">Poules van maximaal</span><span style="display:flex;gap:8px">${[3, 4, 5].map((m) => `<button class="maat" data-actie="maxpoule" data-soort="dubbel" data-n="${m}" aria-pressed="${ronde.maxPoule === m}">${m}</button>`).join('')}</span>` : '';
+    const kaarten = poules.map((p) => `
+      <div class="kaart">
+        <div class="kaart-kop donker"><span>${esc(p.naam)}</span><small>${p.spelers.length} ${p.spelers.length === 1 ? 'ploeg' : 'ploegen'}</small></div>
+        ${p.spelers.map((id, k) => `<div class="poule-speler"><span class="nr">${k + 1}</span><span style="flex:1;font-weight:500">${esc(naam(id))}</span></div>`).join('')}
+      </div>`).join('');
+    return `${modus}
+      <div class="balk">
+        ${maten}
+        <span>${verdelingTekst(n, groottes).replace('deelnemers', 'ploegen')}</span>
+        <div class="rechts">
+          <button class="knop" data-actie="loot" data-soort="dubbel" ${groottes ? '' : 'disabled'}>${poules.length ? 'Opnieuw loten' : 'Poules loten'}</button>
+          <button class="knop primair" data-actie="sub" data-soort="dubbel" data-sub="uitslagen" ${poules.length ? '' : 'disabled'}>Bevestigen →</button>
+        </div>
+      </div>
+      <div class="info">5 ploegen of minder: 1 poule, de stand is de eindstand · 6 tot 8 ploegen: 2 poules, daarna halve finales A1–B2 en A2–B1 en finale · meer dan 8: kies zelf de poulegrootte.</div>
+      ${groottes ? '' : '<div class="let-op" role="status">Registreer eerst minstens 2 ploegen.</div>'}
+      ${isVerouderd(ronde) ? '<div class="let-op" role="status">De ploegen zijn gewijzigd sinds de loting. Tik op <strong>Opnieuw loten</strong>.</div>' : ''}
+      ${poules.length && store.heeftUitslagen(ronde.id) ? '<p class="stil" style="margin:0;font-size:13px;color:var(--let-op-tekst)">Let op: opnieuw loten wist de uitslagen die al zijn ingevoerd.</p>' : ''}
+      ${poules.length ? `<div class="poule-grid">${kaarten}</div>` : '<div class="kaart leeg">Nog geen poules geloot.</div>'}`;
+  }
+  // handmatig
+  const aantal = aantalPoulesHand(ronde);
+  const groepen = huidigeGroepen(ronde, aantal);
+  const ingedeeld = new Set(groepen.flat());
+  ui.selectie = ui.selectie.filter((id) => ploegen.some((p) => p.id === id));
+  const item = (id, nr) => {
+    const aan = ui.selectie.includes(id);
+    const p = store.ploeg(id);
+    return `<button class="keuze ploeg-keuze" data-actie="kies-ploeg" data-id="${id}" aria-pressed="${aan}">
+      <span class="vak">${aan ? vink : ''}</span>
+      <span class="naam"><span>${esc(store.speler(p.spelerA).naam)}</span><span>${esc(store.speler(p.spelerB).naam)}</span></span>
+      <span class="vet">${nr}</span>
+    </button>`;
+  };
+  const los = ploegen.filter((p) => !ingedeeld.has(p.id));
+  const kolommen = [
+    `<section class="kolom los" aria-label="Nog niet ingedeeld"><div class="kolom-kop"><b>Nog niet ingedeeld</b><span class="stil">${los.length} ${los.length === 1 ? 'ploeg' : 'ploegen'}</span></div>
+      ${los.map((p) => item(p.id, '')).join('') || '<div class="kolom-leeg">Alle ploegen zijn ingedeeld.</div>'}</section>`,
+    ...groepen.map((g, i) => `<section class="kolom" aria-label="${pouleNaam('dubbel', i)}"><div class="kolom-kop"><b>${pouleNaam('dubbel', i)}</b><span class="stil">${g.length} ${g.length === 1 ? 'ploeg' : 'ploegen'}</span></div>
+      ${g.map((id, k) => item(id, k + 1)).join('') || `<div class="kolom-leeg">Nog leeg. Duid ploegen aan en tik op → ${pouleNaam('dubbel', i)}.</div>`}</section>`),
+  ].join('');
+  const slecht = groepen.some((g) => g.length < 2 || g.length > 5);
+  const klaar = ploegen.length > 1 && los.length === 0 && !slecht;
+  const waarschuwing = !klaar && ploegen.length ? `<div class="let-op" role="status">${los.length ? `Nog ${los.length} ${los.length === 1 ? 'ploeg' : 'ploegen'} niet ingedeeld.` : 'Elke poule moet 2 tot 5 ploegen hebben.'}</div>` : '';
+  return `${modus}
+    <div class="balk">
+      <span class="vet">Aantal poules</span>
+      <span style="display:flex;gap:8px">${[1, 2, 3, 4].map((n) => `<button class="maat" data-actie="aantal-poules" data-n="${n}" aria-pressed="${aantal === n}">${n}</button>`).join('')}</span>
+      <span class="stil">${ingedeeld.size} van ${ploegen.length} ploegen ingedeeld</span>
+      <div class="rechts">
+        <button class="knop" data-actie="alles-leeg">Alles leegmaken</button>
+        <button class="knop primair" data-actie="sub" data-soort="dubbel" data-sub="uitslagen" ${klaar ? '' : 'disabled'}>Bevestigen →</button>
+      </div>
+    </div>
+    ${waarschuwing}
+    <div class="kaart">
+      <div class="kaart-kop" style="flex-wrap:wrap;align-items:center">
+        <span class="vet" style="color:var(--inkt);font-size:15px">${ui.selectie.length} ${ui.selectie.length === 1 ? 'ploeg' : 'ploegen'} aangeduid</span>
+        <span style="font-weight:400">Tik ploegen aan en kies de poule. De volgorde van toevoegen bepaalt het nummer in de poule.</span>
+        <span style="display:flex;gap:8px;flex-wrap:wrap;margin-left:auto">
+          ${groepen.map((_, i) => `<button class="knop primair klein" data-actie="zet-in-poule" data-i="${i}">→ ${pouleNaam('dubbel', i)}</button>`).join('')}
+          <button class="knop klein" data-actie="uit-poule">Uit poule halen</button>
+          <button class="knop klein" data-actie="wis-selectie">Selectie wissen</button>
+        </span>
+      </div>
+      <div class="kolommen">${kolommen}</div>
+    </div>`;
+}
+
 // ---- back-up
 function backupHtml() {
   const laatste = localStorage.getItem('clubtornooi-laatste-backup');
@@ -425,7 +693,7 @@ function backupHtml() {
       <div class="rechts"><button class="knop" data-actie="voorbeeld">Voorbeeld laden</button></div>
     </div>` : ''}
     <div class="balk">
-      <div><div class="vet">Alles wissen</div><div class="stil">Wist spelers, rondes en uitslagen. Maak eerst een back-up.</div></div>
+      <div><div class="vet">Alles wissen</div><div class="stil">Wist alle tornooien, spelers en uitslagen. Maak eerst een back-up.</div></div>
       <div class="rechts"><button class="knop gevaar" data-actie="wis-alles">Alles wissen</button></div>
     </div>
     <p class="stil" style="font-size:13px">Opslag: ${esc(opslagStatus)}</p>`;
@@ -435,6 +703,67 @@ let opslagStatus = 'wordt gecontroleerd…';
 // ---------------------------------------------------------------- acties
 const acties = {
   ga(el) { ui.scherm = el.dataset.scherm; ui.bewerk = null; document.getElementById('main').scrollTop = 0; },
+  'naar-start'() { store.kies(null); ui.scherm = 'start'; document.getElementById('main').scrollTop = 0; },
+  'open-tornooi'(el) {
+    store.kies(el.dataset.id);
+    ui.scherm = isDubbel() ? 'dubbel' : 'voorronde';
+    ui.sub = { voorronde: 'deelnemers', finale: 'deelnemers', troostfinale: 'deelnemers', dubbel: 'ploegen' };
+    ui.pouleTab = { voorronde: 0, finale: 0, troostfinale: 0, dubbel: 0 };
+    ui.indeling = 'auto'; ui.selectie = []; ui.aantalPoules = null;
+    document.getElementById('main').scrollTop = 0;
+  },
+  'nieuw-tornooi'() { ui.nieuwTornooi = !ui.nieuwTornooi; ui.bewerkTornooi = null; },
+  'bewerk-tornooi'(el) { ui.bewerkTornooi = el.dataset.id; ui.nieuwTornooi = false; },
+  'annuleer-tornooi'() { ui.bewerkTornooi = null; ui.nieuwTornooi = false; },
+  'verwijder-tornooi'(el) {
+    const t = store.d.tornooien.find((x) => x.id === el.dataset.id);
+    if (!confirm(`"${t.naam}" (${store.seizoenVan(t.seizoenId).naam}) verwijderen, met alle rondes, poules en uitslagen? De spelers blijven bewaard.`)) return;
+    store.verwijderTornooi(t.id);
+    toon('Tornooi verwijderd.');
+  },
+  'verwijder-ploeg'(el) {
+    const ronde = store.ronde('dubbel');
+    if (store.poules(ronde.id).length && !confirm('De poules zijn al gemaakt. Ploeg toch verwijderen? Daarna moet je de poules opnieuw maken.')) return;
+    store.verwijderPloeg(el.dataset.id);
+  },
+  indeling(el) { ui.indeling = el.dataset.mode; ui.selectie = []; },
+  'aantal-poules'(el) {
+    const ronde = store.ronde('dubbel');
+    if (!bevestigWissen(ronde)) return;
+    const n = Number(el.dataset.n);
+    const groepen = huidigeGroepen(ronde, n);
+    ui.aantalPoules = n;
+    zetDubbelPoules(ronde, groepen);
+  },
+  'kies-ploeg'(el) {
+    const id = el.dataset.id;
+    ui.selectie = ui.selectie.includes(id) ? ui.selectie.filter((x) => x !== id) : ui.selectie.concat([id]);
+  },
+  'zet-in-poule'(el) {
+    const ronde = store.ronde('dubbel');
+    if (!ui.selectie.length) { toon('Duid eerst één of meer ploegen aan.'); return; }
+    if (!bevestigWissen(ronde)) return;
+    const i = Number(el.dataset.i);
+    const groepen = huidigeGroepen(ronde, aantalPoulesHand(ronde)).map((g) => g.filter((id) => !ui.selectie.includes(id)));
+    groepen[i] = groepen[i].concat(ui.selectie);
+    ui.selectie = [];
+    zetDubbelPoules(ronde, groepen);
+  },
+  'uit-poule'() {
+    const ronde = store.ronde('dubbel');
+    if (!ui.selectie.length) return;
+    if (!bevestigWissen(ronde)) return;
+    const groepen = huidigeGroepen(ronde, aantalPoulesHand(ronde)).map((g) => g.filter((id) => !ui.selectie.includes(id)));
+    ui.selectie = [];
+    zetDubbelPoules(ronde, groepen);
+  },
+  'alles-leeg'() {
+    const ronde = store.ronde('dubbel');
+    if (!bevestigWissen(ronde)) return;
+    ui.selectie = [];
+    zetDubbelPoules(ronde, huidigeGroepen(ronde, aantalPoulesHand(ronde)).map(() => []));
+  },
+  'wis-selectie'() { ui.selectie = []; },
   sub(el) { ui.sub[el.dataset.soort] = el.dataset.sub; },
   pouletab(el) { ui.pouleTab[el.dataset.soort] = Number(el.dataset.i); },
   bewerk(el) { ui.bewerk = el.dataset.id; },
@@ -453,12 +782,13 @@ const acties = {
   maxpoule(el) { store.setMaxPoule(store.ronde(el.dataset.soort).id, Number(el.dataset.n)); },
   loot(el) {
     const soort = el.dataset.soort, ronde = store.ronde(soort);
-    const deel = store.deelnemers(ronde.id);
+    const deel = soort === 'dubbel' ? store.ploegen().map((p) => p.id) : store.deelnemers(ronde.id);
     const groottes = groottesVoor(soort, ronde, deel.length);
     if (!groottes) return;
     const heeft = store.heeftUitslagen(ronde.id);
     if (heeft && !confirm('Opnieuw loten wist alle uitslagen van deze ronde. Doorgaan?')) return;
     store.zetPoules(ronde.id, loot(deel, groottes), (i) => pouleNaam(soort, i));
+    if (soort === 'dubbel') { store.d.wedstrijden.filter((w) => w.rondeId === ronde.id && w.pouleId == null).forEach((w) => store.zetKruisUitslag(ronde.id, w.soort, null, null, null, null)); ui.aantalPoules = groottes.length; }
     ui.pouleTab[soort] = 0;
     toon('Poules geloot.');
   },
@@ -469,9 +799,10 @@ const acties = {
     else store.zetUitslag(w.id, a, b);
   },
   kruis(el) {
-    const ronde = store.ronde('finale');
+    const soort = el.dataset.ronde || 'finale';
+    const ronde = store.ronde(soort);
     const poules = store.poules(ronde.id);
-    const schema = finaleSchema(standVan(poules[0]), standVan(poules[1]), store.kruisUitslagen(ronde.id));
+    const schema = (soort === 'dubbel' ? dubbelSchema : finaleSchema)(standVan(poules[0]), standVan(poules[1]), store.kruisUitslagen(ronde.id));
     const w = schema.wedstrijden[el.dataset.soort];
     const [a, b] = el.dataset.s.split('-').map(Number);
     if (w.setsA === a && w.setsB === b) store.zetKruisUitslag(ronde.id, w.soort, w.a, w.b, null, null);
@@ -508,9 +839,8 @@ const acties = {
   },
   voorbeeld() {
     const namen = [['Jan Peeters', 'C2'], ['Tom Claes', 'E2'], ['Pieter Maes', 'D0'], ['Koen Jacobs', 'C6'], ['Wim Willems', 'E6'], ['Bart Mertens', 'D4'], ['Luc Goossens', 'B6'], ['Dirk Wouters', 'NG'], ['Stijn Hermans', 'D6'], ['Geert De Smet', 'E0'], ['Kris Janssens', 'C4'], ['Marc Vermeulen', 'E4'], ['Joris Aerts', 'D2'], ['Sven Lambrechts', 'NG'], ['Ruben Dubois', 'E2'], ['Filip Martens', 'C0']];
-    const ids = namen.map(([n, k]) => store.voegSpelerToe(n, 'H', k));
-    store.zetDeelnemers(store.ronde('voorronde').id, ids.slice(0, 14));
-    toon('Voorbeeldgegevens geladen: 16 spelers, 14 deelnemers voor de voorronde.');
+    const ids = namen.map(([n, k]) => store.voegSpelerToe(n, k));
+    toon(`Voorbeeldgegevens geladen: ${ids.length} spelers.`);
   },
   async 'wis-alles'() {
     if (!confirm('Alle spelers, rondes en uitslagen wissen?')) return;
@@ -534,12 +864,8 @@ document.addEventListener('change', async (e) => {
   const el = e.target;
   const soort = el.dataset && el.dataset.wijzig;
   if (!soort) return;
-  if (soort === 'klassement') { store.zetKlassement(el.dataset.id, el.value); render(); }
-  if (soort === 'reeks') { store.wijzigSpeler(el.dataset.id, { reeks: el.value }); render(); }
-  if (soort === 'nieuwe-reeks') {
-    const sel = el.form.elements.klassement;
-    sel.innerHTML = klassementOpties(el.value, 'NG');
-  }
+  if (soort === 'klassement') { store.zetKlassement(el.dataset.id, el.value, ui.spelerSeizoen || store.huidigSeizoen.id); render(); }
+  if (soort === 'speler-seizoen') { ui.spelerSeizoen = store.seizoenOpNaam(el.value, true).id; render(); }
   if (soort === 'importeer' && el.files && el.files[0]) {
     try {
       const json = JSON.parse(await el.files[0].text());
@@ -560,11 +886,30 @@ document.addEventListener('submit', (e) => {
   if (form.dataset.form === 'speler-toevoegen') {
     const naamVeld = form.elements.naam.value.trim();
     if (!naamVeld) return;
-    store.voegSpelerToe(naamVeld, form.elements.reeks.value, form.elements.klassement.value);
+    store.voegSpelerToe(naamVeld, form.elements.klassement.value, ui.spelerSeizoen || store.huidigSeizoen.id);
     toon(`${naamVeld} toegevoegd.`);
     render();
     const nieuw = document.querySelector('[data-form="speler-toevoegen"] input[name="naam"]');
     if (nieuw) nieuw.focus();
+  }
+  if (form.dataset.form === 'tornooi') {
+    const f = form.elements;
+    if (form.dataset.id) {
+      store.wijzigTornooi(form.dataset.id, { naam: f.naam.value, datum: f.datum.value });
+      toon('Tornooi gewijzigd.');
+    } else {
+      store.voegTornooiToe({ naam: f.naam.value, type: f.type.value, seizoenNaam: f.seizoen.value, datum: f.datum.value });
+      toon('Tornooi aangemaakt.');
+    }
+    ui.nieuwTornooi = false; ui.bewerkTornooi = null;
+    render();
+  }
+  if (form.dataset.form === 'ploeg') {
+    try {
+      store.voegPloegToe(form.elements.a.value, form.elements.b.value);
+      toon('Ploeg toegevoegd.');
+    } catch (err) { toon(err.message); }
+    render();
   }
   if (form.dataset.form === 'hernoem') {
     store.wijzigSpeler(form.dataset.id, { naam: form.elements.naam.value });

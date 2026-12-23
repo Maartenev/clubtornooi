@@ -1,11 +1,12 @@
 // Opslag op de tablet (IndexedDB). De gegevens zijn opgebouwd als
-// seizoen -> tornooi -> ronde -> poule -> wedstrijd, zodat later meerdere
-// seizoenen en tornooien (bv. jeugdtornooi) kunnen worden toegevoegd.
-import { STANDAARD_REGELS, speelvolgorde, KLASSES } from './rules.js';
+// seizoen -> tornooi (enkel of dubbel) -> ronde -> poule -> wedstrijd.
+// In een dubbeltornooi verwijzen poules en wedstrijden naar ploegen in plaats van spelers
+// (de velden spelerId / spelerA / spelerB bevatten dan het id van een ploeg).
+import { STANDAARD_REGELS, speelvolgorde } from './rules.js';
 
-export const SCHEMA_VERSIE = 1;
+export const SCHEMA_VERSIE = 2;
 const DB_NAAM = 'clubtornooi';
-const TABELLEN = ['seizoenen', 'tornooien', 'rondes', 'spelers', 'klassementen', 'deelnames', 'poules', 'pouleSpelers', 'wedstrijden', 'instellingen'];
+const TABELLEN = ['seizoenen', 'tornooien', 'rondes', 'spelers', 'klassementen', 'ploegen', 'deelnames', 'poules', 'pouleSpelers', 'wedstrijden', 'instellingen'];
 
 function nieuwId() {
   if (globalThis.crypto && crypto.randomUUID) return crypto.randomUUID();
@@ -28,9 +29,8 @@ class IdbOpslag {
   leesAlles() {
     return new Promise((resolve, reject) => {
       const tx = this.db.transaction('tabellen', 'readonly');
-      const store = tx.objectStore('tabellen');
       const uit = {};
-      const req = store.openCursor();
+      const req = tx.objectStore('tabellen').openCursor();
       req.onsuccess = () => { const c = req.result; if (c) { uit[c.key] = c.value; c.continue(); } else resolve(uit); };
       req.onerror = () => reject(req.error);
     });
@@ -58,11 +58,40 @@ export async function maakOpslag({ geheugen = false } = {}) {
   try { return new IdbOpslag(await openIdb()); } catch { return new LocalOpslag(); }
 }
 
+export function huidigSeizoenNaam(datum = new Date()) {
+  const j = datum.getFullYear();
+  return datum.getMonth() >= 6 ? `${j}–${j + 1}` : `${j - 1}–${j}`;
+}
+export function verschuifSeizoen(naam, stap) {
+  const j = Number(naam.slice(0, 4)) + stap;
+  return `${j}–${j + 1}`;
+}
+
+// Oudere gegevens (versie 1: één clubtornooi, klassement per reeks) omzetten naar versie 2.
+export function migreer(d) {
+  const versie = (d.meta && d.meta.schemaVersie) || 1;
+  if (versie < 2) {
+    for (const t of d.tornooien) { if (!t.type) t.type = 'enkel'; if (t.datum === undefined) t.datum = null; }
+    for (const s of d.seizoenen) delete s.actief;
+    for (const s of d.spelers) delete s.reeks;
+    for (const i of d.instellingen) {
+      if (i.tornooiSoort === 'clubtornooi') i.tornooiSoort = 'enkel';
+      if (i.regels && i.regels.handicap && !Array.isArray(i.regels.handicap)) i.regels.handicap = i.regels.handicap.H;
+    }
+  }
+  if (!d.instellingen.some((i) => i.tornooiSoort === 'enkel')) d.instellingen.push({ id: nieuwId(), tornooiSoort: 'enkel', regels: structuredClone(STANDAARD_REGELS) });
+  if (!d.instellingen.some((i) => i.tornooiSoort === 'dubbel')) d.instellingen.push({ id: nieuwId(), tornooiSoort: 'dubbel', regels: structuredClone(STANDAARD_REGELS) });
+  d.meta = { schemaVersie: SCHEMA_VERSIE };
+  return d;
+}
+
 // ---------- gegevensmodel ----------
 export class Store {
-  constructor(opslag) {
+  constructor(opslag, { vandaag = () => new Date() } = {}) {
     this.opslag = opslag;
+    this.vandaag = vandaag;
     this.d = {};
+    this.tornooiId = null;
     this.wachtrij = Promise.resolve();
     this.fout = null;
   }
@@ -70,8 +99,10 @@ export class Store {
   async laad() {
     const ruw = await this.opslag.leesAlles();
     for (const t of TABELLEN) this.d[t] = Array.isArray(ruw[t]) ? ruw[t] : [];
-    this.d.meta = ruw.meta || { schemaVersie: SCHEMA_VERSIE };
-    if (!this.d.seizoenen.length) await this.initialiseer();
+    this.d.meta = ruw.meta || { schemaVersie: this.d.seizoenen.length ? 1 : SCHEMA_VERSIE };
+    migreer(this.d);
+    this.seizoenOpNaam(huidigSeizoenNaam(this.vandaag()), true);
+    await this.bewaar(...TABELLEN);
     return this;
   }
 
@@ -83,77 +114,133 @@ export class Store {
     return this.wachtrij;
   }
 
-  async initialiseer(seizoenNaam = huidigSeizoenNaam()) {
-    const seizoen = { id: nieuwId(), naam: seizoenNaam, actief: true };
-    const tornooi = { id: nieuwId(), seizoenId: seizoen.id, naam: 'Clubtornooi', soort: 'clubtornooi' };
-    this.d.seizoenen = [seizoen];
-    this.d.tornooien = [tornooi];
-    this.d.rondes = [
-      { id: nieuwId(), tornooiId: tornooi.id, soort: 'voorronde', volgnr: 1, datum: null, maxPoule: 4 },
-      { id: nieuwId(), tornooiId: tornooi.id, soort: 'finale', volgnr: 1, datum: null, maxPoule: 4 },
-      { id: nieuwId(), tornooiId: tornooi.id, soort: 'troostfinale', volgnr: 1, datum: null, maxPoule: 5 },
-    ];
-    this.d.instellingen = [{ id: nieuwId(), tornooiSoort: 'clubtornooi', regels: structuredClone(STANDAARD_REGELS) }];
-    for (const t of ['deelnames', 'poules', 'pouleSpelers', 'wedstrijden']) this.d[t] = [];
-    // spelers en klassementen blijven bestaan
-    this.d.meta = { schemaVersie: SCHEMA_VERSIE };
-    await this.bewaar(...TABELLEN);
+  // --- seizoenen ---
+  seizoenen() { return this.d.seizoenen.slice().sort((a, b) => a.naam.localeCompare(b.naam)); }
+  seizoenOpNaam(naam, maak = false) {
+    let s = this.d.seizoenen.find((x) => x.naam === naam);
+    if (!s && maak) { s = { id: nieuwId(), naam }; this.d.seizoenen.push(s); this.bewaar('seizoenen'); }
+    return s;
+  }
+  seizoenVan(id) { return this.d.seizoenen.find((s) => s.id === id); }
+  get huidigSeizoen() { return this.seizoenOpNaam(huidigSeizoenNaam(this.vandaag()), true); }
+  vorigSeizoen(seizoenId) {
+    const s = this.seizoenVan(seizoenId); if (!s) return null;
+    return this.seizoenen().filter((x) => x.naam < s.naam).pop() || null;
   }
 
-  // --- seizoen, tornooi, regels ---
-  get seizoen() { return this.d.seizoenen.find((s) => s.actief) || this.d.seizoenen[0]; }
-  get tornooi() { return this.d.tornooien.find((t) => t.seizoenId === this.seizoen.id) || this.d.tornooien[0]; }
-  get regels() { const i = this.d.instellingen.find((x) => x.tornooiSoort === this.tornooi.soort); return i ? i.regels : STANDAARD_REGELS; }
-  ronde(soort, volgnr = 1) { return this.d.rondes.find((r) => r.tornooiId === this.tornooi.id && r.soort === soort && r.volgnr === volgnr); }
+  // --- tornooien ---
+  sorteerDatum(t) { return t.datum || `${(this.seizoenVan(t.seizoenId) || { naam: '0000' }).naam.slice(0, 4)}-09-01`; }
+  tornooien() { return this.d.tornooien.slice().sort((a, b) => this.sorteerDatum(b).localeCompare(this.sorteerDatum(a))); }
+  kies(tornooiId) { this.tornooiId = tornooiId; }
+  get tornooi() { return this.d.tornooien.find((t) => t.id === this.tornooiId) || null; }
+  get seizoen() { const t = this.tornooi; return (t && this.seizoenVan(t.seizoenId)) || this.huidigSeizoen; }
+  regelsVoor(type) { const i = this.d.instellingen.find((x) => x.tornooiSoort === type); return i ? i.regels : STANDAARD_REGELS; }
+  get regels() { return this.regelsVoor(this.tornooi ? this.tornooi.type : 'enkel'); }
+  rondesVan(tornooiId) { return this.d.rondes.filter((r) => r.tornooiId === tornooiId); }
+  ronde(soort, volgnr = 1) { return this.d.rondes.find((r) => r.tornooiId === this.tornooiId && r.soort === soort && r.volgnr === volgnr); }
   setMaxPoule(rondeId, n) { const r = this.d.rondes.find((x) => x.id === rondeId); r.maxPoule = n; this.bewaar('rondes'); }
 
+  voegTornooiToe({ naam, type, seizoenNaam, datum }) {
+    const seizoen = this.seizoenOpNaam(seizoenNaam, true);
+    const t = { id: nieuwId(), seizoenId: seizoen.id, naam: (naam || '').trim() || (type === 'dubbel' ? 'Dubbeltornooi' : 'Enkeltornooi'), type, datum: datum || null };
+    this.d.tornooien.push(t);
+    const soorten = type === 'dubbel' ? [['dubbel', 4]] : [['voorronde', 4], ['finale', 4], ['troostfinale', 5]];
+    for (const [soort, maxPoule] of soorten) this.d.rondes.push({ id: nieuwId(), tornooiId: t.id, soort, volgnr: 1, datum: null, maxPoule });
+    this.bewaar('seizoenen', 'tornooien', 'rondes');
+    return t.id;
+  }
+  wijzigTornooi(id, { naam, datum }) {
+    const t = this.d.tornooien.find((x) => x.id === id); if (!t) return;
+    if (naam != null && naam.trim()) t.naam = naam.trim();
+    if (datum !== undefined) t.datum = datum || null;
+    this.bewaar('tornooien');
+  }
+  verwijderTornooi(id) {
+    const rondes = new Set(this.rondesVan(id).map((r) => r.id));
+    const poules = new Set(this.d.poules.filter((p) => rondes.has(p.rondeId)).map((p) => p.id));
+    this.d.tornooien = this.d.tornooien.filter((t) => t.id !== id);
+    this.d.rondes = this.d.rondes.filter((r) => !rondes.has(r.id));
+    this.d.deelnames = this.d.deelnames.filter((x) => !rondes.has(x.rondeId));
+    this.d.poules = this.d.poules.filter((p) => !poules.has(p.id));
+    this.d.pouleSpelers = this.d.pouleSpelers.filter((x) => !poules.has(x.pouleId));
+    this.d.wedstrijden = this.d.wedstrijden.filter((w) => !rondes.has(w.rondeId));
+    this.d.ploegen = this.d.ploegen.filter((p) => p.tornooiId !== id);
+    if (this.tornooiId === id) this.tornooiId = null;
+    this.bewaar(...TABELLEN);
+  }
+
   // --- spelers en klassement per seizoen ---
-  spelers() {
+  spelers(seizoenId = this.seizoen.id) {
     return this.d.spelers
-      .map((s) => ({ ...s, klassement: this.klassementVan(s.id) }))
+      .map((s) => ({ ...s, klassement: this.klassementVan(s.id, seizoenId) }))
       .sort((a, b) => a.naam.localeCompare(b.naam, 'nl'));
   }
-  speler(id) { const s = this.d.spelers.find((x) => x.id === id); return s ? { ...s, klassement: this.klassementVan(id) } : { id, naam: '(verwijderd)', reeks: 'H', klassement: 'NG' }; }
-  klassementVan(spelerId) {
-    const eigen = this.d.klassementen.find((k) => k.spelerId === spelerId && k.seizoenId === this.seizoen.id);
+  speler(id) {
+    const s = this.d.spelers.find((x) => x.id === id);
+    return s ? { ...s, klassement: this.klassementVan(id) } : { id, naam: '(verwijderd)', klassement: 'NG' };
+  }
+  // Eigen klassement in dat seizoen, anders dat van het laatste vorige seizoen, anders NG.
+  klassementVan(spelerId, seizoenId = this.seizoen.id) {
+    const eigen = this.d.klassementen.find((k) => k.spelerId === spelerId && k.seizoenId === seizoenId);
     if (eigen) return eigen.klassement;
-    const ouder = this.d.klassementen.filter((k) => k.spelerId === spelerId);
+    const s = this.seizoenVan(seizoenId);
+    const naamVan = (id) => (this.seizoenVan(id) || { naam: '' }).naam;
+    const ouder = this.d.klassementen
+      .filter((k) => k.spelerId === spelerId && (!s || naamVan(k.seizoenId) < s.naam))
+      .sort((a, b) => naamVan(a.seizoenId).localeCompare(naamVan(b.seizoenId)));
     return ouder.length ? ouder[ouder.length - 1].klassement : 'NG';
   }
-  voegSpelerToe(naam, reeks = 'H', klassement = 'NG') {
-    const s = { id: nieuwId(), naam: naam.trim() || 'Nieuwe speler', reeks };
+  heeftEigenKlassement(spelerId, seizoenId) { return this.d.klassementen.some((k) => k.spelerId === spelerId && k.seizoenId === seizoenId); }
+  voegSpelerToe(naam, klassement = 'NG', seizoenId = this.huidigSeizoen.id) {
+    const s = { id: nieuwId(), naam: naam.trim() || 'Nieuwe speler' };
     this.d.spelers.push(s);
-    this.d.klassementen.push({ id: nieuwId(), spelerId: s.id, seizoenId: this.seizoen.id, klassement });
+    this.d.klassementen.push({ id: nieuwId(), spelerId: s.id, seizoenId, klassement });
     this.bewaar('spelers', 'klassementen');
     return s.id;
   }
   wijzigSpeler(id, velden) {
     const s = this.d.spelers.find((x) => x.id === id); if (!s) return;
     if (velden.naam != null) s.naam = velden.naam.trim() || s.naam;
-    if (velden.reeks) {
-      s.reeks = velden.reeks;
-      const k = this.klassementVan(id);
-      if (!KLASSES[s.reeks].includes(k)) this.zetKlassement(id, 'NG');
-    }
     this.bewaar('spelers');
   }
-  zetKlassement(spelerId, klassement) {
-    let k = this.d.klassementen.find((x) => x.spelerId === spelerId && x.seizoenId === this.seizoen.id);
-    if (!k) { k = { id: nieuwId(), spelerId, seizoenId: this.seizoen.id }; this.d.klassementen.push(k); }
+  zetKlassement(spelerId, klassement, seizoenId = this.huidigSeizoen.id) {
+    let k = this.d.klassementen.find((x) => x.spelerId === spelerId && x.seizoenId === seizoenId);
+    if (!k) { k = { id: nieuwId(), spelerId, seizoenId }; this.d.klassementen.push(k); }
     k.klassement = klassement;
     this.bewaar('klassementen');
   }
   isSpelerInGebruik(id) {
-    return this.d.deelnames.some((x) => x.spelerId === id) || this.d.pouleSpelers.some((x) => x.spelerId === id);
+    return this.d.deelnames.some((x) => x.spelerId === id) || this.d.pouleSpelers.some((x) => x.spelerId === id)
+      || this.d.ploegen.some((p) => p.spelerA === id || p.spelerB === id);
   }
   verwijderSpeler(id) {
-    if (this.isSpelerInGebruik(id)) throw new Error('Deze speler is al aangeduid in een ronde en kan niet verwijderd worden.');
+    if (this.isSpelerInGebruik(id)) throw new Error('Deze speler is al aangeduid in een tornooi en kan niet verwijderd worden.');
     this.d.spelers = this.d.spelers.filter((x) => x.id !== id);
     this.d.klassementen = this.d.klassementen.filter((x) => x.spelerId !== id);
     this.bewaar('spelers', 'klassementen');
   }
 
-  // --- deelnemers per ronde ---
+  // --- ploegen (dubbel) ---
+  ploegen(tornooiId = this.tornooiId) { return this.d.ploegen.filter((p) => p.tornooiId === tornooiId); }
+  ploeg(id) { return this.d.ploegen.find((p) => p.id === id); }
+  isPloeg(id) { return this.d.ploegen.some((p) => p.id === id); }
+  voegPloegToe(spelerA, spelerB, tornooiId = this.tornooiId) {
+    if (!spelerA || !spelerB || spelerA === spelerB) throw new Error('Kies twee verschillende spelers.');
+    const bezet = new Set(this.ploegen(tornooiId).flatMap((p) => [p.spelerA, p.spelerB]));
+    if (bezet.has(spelerA) || bezet.has(spelerB)) throw new Error('Een van deze spelers zit al in een ploeg.');
+    const p = { id: nieuwId(), tornooiId, spelerA, spelerB };
+    this.d.ploegen.push(p);
+    this.bewaar('ploegen');
+    return p.id;
+  }
+  verwijderPloeg(id) { this.d.ploegen = this.d.ploegen.filter((p) => p.id !== id); this.bewaar('ploegen'); }
+  deelnemerNaam(id) {
+    const p = this.ploeg(id);
+    if (p) return `${this.speler(p.spelerA).naam} / ${this.speler(p.spelerB).naam}`;
+    return this.speler(id).naam;
+  }
+
+  // --- deelnemers per ronde (enkel) ---
   deelnemers(rondeId) { return this.d.deelnames.filter((x) => x.rondeId === rondeId).map((x) => x.spelerId); }
   zetDeelnemers(rondeId, ids) {
     this.d.deelnames = this.d.deelnames.filter((x) => x.rondeId !== rondeId).concat(ids.map((spelerId) => ({ id: nieuwId(), rondeId, spelerId })));
@@ -172,7 +259,7 @@ export class Store {
     }));
   }
   heeftUitslagen(rondeId) { return this.d.wedstrijden.some((w) => w.rondeId === rondeId && w.setsA != null); }
-  // Nieuwe loting: bestaande poules, wedstrijden en uitslagen van deze ronde verdwijnen.
+  // Nieuwe indeling: bestaande poules, wedstrijden en uitslagen van deze ronde verdwijnen.
   zetPoules(rondeId, groepen, naamVoor) {
     const oudePoules = new Set(this.d.poules.filter((p) => p.rondeId === rondeId).map((p) => p.id));
     this.d.poules = this.d.poules.filter((p) => p.rondeId !== rondeId);
@@ -220,18 +307,25 @@ export class Store {
   async importeer(json) {
     if (!json || json.app !== 'clubtornooi') throw new Error('Dit is geen back-up van de clubtornooi-app.');
     if (json.schemaVersie > SCHEMA_VERSIE) throw new Error('Deze back-up komt van een nieuwere versie van de app.');
-    for (const t of TABELLEN) if (!Array.isArray(json[t])) throw new Error(`Back-up onvolledig: ${t} ontbreekt.`);
-    for (const t of TABELLEN) this.d[t] = json[t];
-    this.d.meta = { schemaVersie: SCHEMA_VERSIE };
+    const nieuw = {};
+    for (const t of TABELLEN) {
+      if (Array.isArray(json[t])) nieuw[t] = json[t];
+      else if (t === 'ploegen' && (json.schemaVersie || 1) < 2) nieuw[t] = [];
+      else throw new Error(`Back-up onvolledig: ${t} ontbreekt.`);
+    }
+    nieuw.meta = { schemaVersie: json.schemaVersie || 1 };
+    migreer(nieuw);
+    for (const t of TABELLEN) this.d[t] = nieuw[t];
+    this.d.meta = nieuw.meta;
+    this.tornooiId = null;
+    this.seizoenOpNaam(huidigSeizoenNaam(this.vandaag()), true);
     await this.bewaar(...TABELLEN);
   }
   async wisAlles() {
     for (const t of TABELLEN) this.d[t] = [];
-    await this.initialiseer();
+    this.tornooiId = null;
+    migreer(this.d);
+    this.seizoenOpNaam(huidigSeizoenNaam(this.vandaag()), true);
+    await this.bewaar(...TABELLEN);
   }
-}
-
-export function huidigSeizoenNaam(datum = new Date()) {
-  const j = datum.getFullYear();
-  return datum.getMonth() >= 6 ? `${j}–${j + 1}` : `${j - 1}–${j}`;
 }

@@ -1,10 +1,8 @@
 // Rekenregels van het clubtornooi. Zuivere functies, zonder opslag of schermen,
 // zodat ze los getest kunnen worden (zie tests/rules.test.mjs).
 
-export const KLASSES = {
-  H: ['A', 'B0', 'B2', 'B4', 'B6', 'C0', 'C2', 'C4', 'C6', 'D0', 'D2', 'D4', 'D6', 'E0', 'E2', 'E4', 'E6', 'NG'],
-  D: ['A', 'B0', 'B2', 'B4', 'B6', 'C0', 'C2', 'C4', 'C6', 'D0', 'D2', 'D4', 'D6', 'NG'],
-};
+// Iedereen speelt met het herenklassement, ook dames.
+export const KLASSEMENTEN = ['A', 'B0', 'B2', 'B4', 'B6', 'C0', 'C2', 'C4', 'C6', 'D0', 'D2', 'D4', 'D6', 'E0', 'E2', 'E4', 'E6', 'NG'];
 
 // Standaardregels voor het clubtornooi. Bewaard als instellingen per soort tornooi,
 // zodat een ander tornooi (bv. jeugd) later andere regels kan krijgen.
@@ -13,11 +11,8 @@ export const STANDAARD_REGELS = {
   totaalPuntenPerWedstrijd: 5,
   // plaatsingspunten na de voorronde: [poulegrootte] -> punten per plaats
   plaatsingspunten: { 5: [20, 15, 11, 8, 6], 4: [19, 13, 9, 6], 3: [18, 11, 6] },
-  // KBTTB-handicap: punten voorsprong per set, index = aantal stappen verschil
-  handicap: {
-    H: [0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9],
-    D: [0, 1, 2, 2, 3, 4, 4, 5, 6, 6, 7, 8, 8, 9],
-  },
+  // KBTTB-handicap (herentabel): punten voorsprong per set, index = aantal stappen verschil
+  handicap: [0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9],
 };
 
 export const SETSTANDEN = [[3, 0], [3, 1], [3, 2], [2, 3], [1, 3], [0, 3]];
@@ -38,7 +33,8 @@ export function wedstrijdPunten(setsA, setsB, regels = STANDAARD_REGELS) {
 const VOLGORDE_5 = [[1, 2, 3], [3, 4, 1], [1, 5, 4], [2, 3, 5], [4, 5, 2], [1, 4, 3], [3, 5, 2], [2, 4, 1], [1, 3, 5], [2, 5, 4]];
 
 export function speelvolgorde(n) {
-  if (n < 2 || n > 5) throw new Error(`Poulegrootte ${n} wordt niet ondersteund (2 tot 5)`);
+  if (n > 5) throw new Error(`Poulegrootte ${n} wordt niet ondersteund (maximaal 5)`);
+  if (n < 2) return []; // een (nog) lege poule of een poule van 1 speelt geen wedstrijden
   return VOLGORDE_5
     .filter(([a, b]) => a <= n && b <= n)
     .map(([a, b, ref]) => {
@@ -67,6 +63,14 @@ export function troostGroottes(aantal) {
   if (aantal <= 0) return [];
   if (aantal <= 5) return [aantal];
   return verdeelIn(aantal, Math.max(2, Math.ceil(aantal / 5)));
+}
+
+// Dubbeltornooi: 5 ploegen of minder = 1 poule; 6 tot 8 = 2 poules; meer = poules van maximaal `max`.
+export function dubbelPouleGroottes(aantal, max = 4) {
+  if (aantal <= 0) return [];
+  if (aantal <= 5) return [aantal];
+  if (aantal <= 8) return verdeelIn(aantal, 2);
+  return pouleGroottes(aantal, max);
 }
 
 export function schud(lijst, rand = Math.random) {
@@ -161,15 +165,14 @@ export function pouleStand(spelers, wedstrijden, { regels = STANDAARD_REGELS, be
 
 /**
  * Handicap tussen twee spelers: { punten, zwakste: 'a' | 'b' | null, onbekend }
- * Heren en dames samen: nog een open punt in de beschrijving -> onbekend.
+ * Iedereen, ook dames, speelt met het herenklassement en de herentabel.
  */
 export function handicap(spelerA, spelerB, regels = STANDAARD_REGELS) {
-  if (spelerA.reeks !== spelerB.reeks) return { punten: 0, zwakste: null, onbekend: true };
-  const lijst = KLASSES[spelerA.reeks] || KLASSES.H;
-  const ia = lijst.indexOf(spelerA.klassement), ib = lijst.indexOf(spelerB.klassement);
+  const ia = KLASSEMENTEN.indexOf(spelerA.klassement), ib = KLASSEMENTEN.indexOf(spelerB.klassement);
   if (ia < 0 || ib < 0) return { punten: 0, zwakste: null, onbekend: true };
   const stappen = Math.abs(ia - ib);
-  const tabel = regels.handicap[spelerA.reeks] || regels.handicap.H;
+  // oudere opslag (v1) bewaarde de tabel als { H: [...], D: [...] }
+  const tabel = Array.isArray(regels.handicap) ? regels.handicap : regels.handicap.H;
   const punten = tabel[Math.min(stappen, tabel.length - 1)];
   if (!punten) return { punten: 0, zwakste: null, onbekend: false };
   return { punten, zwakste: ia > ib ? 'a' : 'b', onbekend: false };
@@ -256,4 +259,50 @@ export function finaleSchema(standA, standB, uitslagen = {}) {
   const eindstand = [fin.winnaar, fin.verliezer, kl.winnaar, kl.verliezer, p56.winnaar, p56.verliezer, p78.winnaar, p78.verliezer]
     .map((id, i) => ({ plaats: i + 1, id }));
   return { wedstrijden, eindstand };
+}
+
+export const DUBBEL_KRUISWEDSTRIJDEN = [
+  { soort: 'hf1', titel: 'Halve finale 1', uitleg: 'A1 – B2' },
+  { soort: 'hf2', titel: 'Halve finale 2', uitleg: 'A2 – B1' },
+  { soort: 'finale', titel: 'Finale', uitleg: 'plaats 1 en 2' },
+];
+
+/**
+ * Dubbeltornooi met 2 poules: halve finales A1–B2 en A2–B1, daarna de finale.
+ * Geen kleine finale: beide verliezers van de halve finales worden samen 3e.
+ */
+export function dubbelSchema(standA, standB, uitslagen = {}) {
+  const volledig = finaleSchema(standA, standB, uitslagen);
+  const w = {};
+  for (const k of ['hf1', 'hf2', 'finale']) w[k] = volledig.wedstrijden[k];
+  const eindstand = [
+    { plaats: 1, id: w.finale.winnaar },
+    { plaats: 2, id: w.finale.verliezer },
+    { plaats: 3, id: w.hf1.verliezer },
+    { plaats: 3, id: w.hf2.verliezer },
+  ];
+  return { wedstrijden: w, eindstand };
+}
+
+/**
+ * Puntenwaarde van een klassement voor de dubbelhandicap: NG = 0, E6 = 1, E4 = 2, … A = 17.
+ */
+export function klassementWaarde(klassement) {
+  const i = KLASSEMENTEN.indexOf(klassement);
+  return i < 0 ? null : KLASSEMENTEN.length - 1 - i;
+}
+
+/**
+ * Handicap tussen twee ploegen (dubbel). Per ploeg worden de waarden van beide spelers opgeteld;
+ * het verschil tussen de ploegen wordt door 4 gedeeld en gewoon afgerond (0,5 wordt 1).
+ * De ploeg met het laagste totaal krijgt die punten voorsprong per set.
+ * ploegA, ploegB: [klassement speler 1, klassement speler 2]
+ */
+export function dubbelHandicap(ploegA, ploegB) {
+  const waarden = [...ploegA, ...ploegB].map(klassementWaarde);
+  if (waarden.some((w) => w == null)) return { punten: 0, zwakste: null, onbekend: true, totaalA: null, totaalB: null };
+  const totaalA = waarden[0] + waarden[1], totaalB = waarden[2] + waarden[3];
+  const punten = Math.floor(Math.abs(totaalA - totaalB) / 4 + 0.5);
+  if (!punten) return { punten: 0, zwakste: null, onbekend: false, totaalA, totaalB };
+  return { punten, zwakste: totaalA < totaalB ? 'a' : 'b', onbekend: false, totaalA, totaalB };
 }
