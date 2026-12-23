@@ -1,6 +1,6 @@
 // Service worker: bewaart de app op de tablet zodat ze zonder internet werkt.
 // Verhoog VERSIE bij elke nieuwe versie van de app.
-const VERSIE = 'clubtornooi-v1';
+const VERSIE = 'clubtornooi-v4';
 const BESTANDEN = [
   './',
   './index.html',
@@ -14,8 +14,9 @@ const BESTANDEN = [
   './icons/icon-512.png',
 ];
 
+// cache: 'reload' haalt elk bestand vers op, zodat een nieuwe versie niet uit de browsercache komt.
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(VERSIE).then((c) => c.addAll(BESTANDEN)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(VERSIE).then((c) => c.addAll(BESTANDEN.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {

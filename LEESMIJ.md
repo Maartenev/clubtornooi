@@ -22,8 +22,10 @@ Controle: zet de tablet in vliegtuigmodus en open de app. Ze moet gewoon starten
 
 ## 3. Eerste gebruik
 
-- Ga naar **Spelers** en voeg de clubleden toe met hun klassement. Wil je eerst rondkijken, dan kun je via **Back-up** › **Voorbeeld laden** 16 verzonnen spelers laden. Wis die daarna met **Alles wissen**.
-- Werk per avond van boven naar onder: **Voorronde** (deelnemers, poules maken, uitslagen) → **Selectie finale** → **Finale** en **Troostfinale**.
+- Ga naar **Spelers** en voeg de clubleden toe met hun klassement. Het klassement geldt per seizoen; standaard het huidige. Wil je eerst rondkijken, dan kun je via **Back-up** › **Voorbeeld laden** 16 verzonnen spelers laden. Wis die daarna met **Alles wissen**.
+- Op het startscherm **Tornooien** maak je een tornooi aan: naam, enkel of dubbel, seizoen en datum. Met **Openen** ga je naar het tornooi, met **← Alle tornooien** terug.
+- **Enkel:** werk per avond van boven naar onder: **Voorronde** (deelnemers, poules maken, uitslagen) → **Selectie finale** → **Finale** en **Troostfinale**.
+- **Dubbel:** **Ploegen** registreren → **Poules maken** (automatisch loten of handmatig indelen) → **Uitslagen**, met bij 2 poules de halve finales en de finale.
 
 ## 4. Back-up – belangrijk
 
@@ -40,6 +42,14 @@ Verwijder de app niet en wis de sitegegevens van Chrome niet zonder eerst een ba
 1. Upload de gewijzigde bestanden opnieuw naar dezelfde GitHub-repository.
 2. Verhoog in `sw.js` het nummer bij `VERSIE` (bv. `clubtornooi-v2`). Zonder die stap blijft de tablet de oude versie gebruiken.
 3. Open de app op de tablet met internet, sluit ze en open ze opnieuw. Je gegevens blijven behouden.
+
+## Nieuw in deze versie
+
+- Startscherm met alle tornooien van alle seizoenen; tornooien aanmaken, wijzigen en verwijderen.
+- Klassement per seizoen. Iedereen, ook dames, speelt met het herenklassement.
+- Dubbeltornooi met ploegen, automatische of handmatige poule-indeling, halve finales en finale.
+- Handicap in het dubbel: NG = 0, E6 = 1 … A = 17; per ploeg opgeteld; verschil ÷ 4, afgerond (0,5 wordt 1).
+- Je bestaande clubtornooi en spelers worden automatisch overgenomen.
 
 ## Voor wie verder bouwt
 
