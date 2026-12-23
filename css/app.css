@@ -84,14 +84,14 @@ h2 { margin: 0; font-size: 18px; }
 .stil { color: var(--stil); }
 .vet { font-weight: 700; }
 
-.spelers-grid { grid-template-columns: minmax(0, 2fr) 120px 130px 104px; }
+.spelers-grid { grid-template-columns: minmax(0, 2fr) 210px 150px 60px; }
 .stand-grid { grid-template-columns: 28px minmax(0, 1fr) 44px 56px 56px; }
 .sel-grid { grid-template-columns: 36px minmax(0, 1.6fr) minmax(0, 1fr) 84px 92px 80px 124px; }
 
 input[type="text"], select { min-height: 44px; padding: 0 10px; border: 1px solid #C9D1D9; border-radius: 8px; background: #fff; }
 input[type="text"] { width: 100%; }
 
-.toevoegen { display: grid; grid-template-columns: minmax(0, 2fr) 130px 120px auto; gap: 10px; align-items: end; }
+.toevoegen { display: grid; grid-template-columns: minmax(0, 2fr) 140px auto; gap: 10px; align-items: end; }
 .toevoegen label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 600; color: var(--inkt-2); }
 
 /* deelnemers */
@@ -147,7 +147,45 @@ input[type="text"] { width: 100%; }
 
 .leeg { padding: 28px; text-align: center; color: var(--stil); }
 
+/* startscherm en tornooi-kop */
+.terug-knop { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 12px; border: 1px solid #2C3A48; border-radius: 10px; background: transparent; color: #D5DCE3; font-weight: 600; text-align: left; }
+.tornooi-kop { padding: 12px 10px 10px; display: flex; flex-direction: column; gap: 2px; }
+.tornooi-kop b { font-size: 17px; }
+.tornooi-kop small { font-size: 13px; color: #AEB8C2; }
+.tornooi-kop .type { font-size: 12px; font-weight: 600; letter-spacing: .04em; color: var(--oranje); }
+.tornooi-kaart { display: flex; align-items: center; gap: 20px; padding: 14px 18px; flex-wrap: wrap; }
+.tornooi-kaart .datum { width: 72px; flex-shrink: 0; display: flex; flex-direction: column; align-items: center; }
+.tornooi-kaart .datum b { font-size: 24px; line-height: 1.1; }
+.tornooi-kaart .datum small { font-size: 13px; color: var(--inkt-2); }
+.tornooi-kaart .info-blok { flex: 1; min-width: 220px; display: flex; flex-direction: column; gap: 4px; }
+.tornooi-kaart .titel { font-size: 18px; font-weight: 700; }
+.tornooi-kaart .knoppen { display: flex; gap: 8px; flex-wrap: wrap; }
+.badge.enkel { background: var(--blauw-licht); color: var(--blauw-donker); }
+.badge.dubbel { background: #FFF1E3; color: #7A3E00; }
+.tornooi-form { padding: 18px 20px; display: flex; flex-direction: column; gap: 14px; border: 2px solid var(--blauw); }
+.tornooi-form .velden { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px; }
+.tornooi-form label, .ploeg-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 600; color: var(--inkt-2); }
+.tornooi-form input[type="date"] { min-height: 44px; padding: 0 10px; border: 1px solid #C9D1D9; border-radius: 8px; background: #fff; }
+.tornooi-form .knoppen { display: flex; gap: 8px; justify-content: flex-end; }
+
+/* dubbel */
+.ploeg-form { align-items: flex-end; }
+.ploeg-form label { flex: 1 1 220px; }
+.ploegen-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 10px; }
+.ploeg { display: flex; align-items: center; gap: 12px; padding: 10px 10px 10px 14px; background: #fff; border: 1px solid var(--lijn); border-radius: 12px; }
+.ploeg .namen { flex: 1; display: flex; flex-direction: column; }
+.ploeg-nr { width: 28px; height: 28px; border-radius: 14px; background: #FFF1E3; color: #7A3E00; font-size: 13px; font-weight: 700; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.kolommen { display: flex; gap: 12px; align-items: flex-start; flex-wrap: wrap; padding: 14px 16px; }
+.kolom { flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 12px; background: #fff; border: 1px solid var(--lijn); }
+.kolom.los { background: var(--grond); }
+.kolom-kop { display: flex; justify-content: space-between; align-items: baseline; padding: 2px 4px 4px; }
+.kolom-leeg { padding: 14px 8px; text-align: center; color: var(--stil); font-size: 13px; border: 1px dashed #C9D1D9; border-radius: 10px; }
+.ploeg-keuze { min-height: 56px; font-size: 14px; }
+.ploeg-keuze .naam { font-weight: 500; }
+
 @media (max-width: 900px) {
+  .terug-knop .tekst, .tornooi-kop { display: none; }
+  .terug-knop { justify-content: center; padding: 0; }
   .zij { width: 76px; padding: 16px 8px; }
   .zij .logo div, .nav-knop .tekst, .zij .voet { display: none; }
   .nav-knop { justify-content: center; padding: 0; }
