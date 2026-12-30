@@ -1,6 +1,6 @@
 // Service worker: bewaart de app op de tablet zodat ze zonder internet werkt.
 // Verhoog VERSIE bij elke nieuwe versie van de app.
-const VERSIE = 'clubtornooi-v6';
+const VERSIE = 'clubtornooi-v6.1';
 const BESTANDEN = [
   './',
   './index.html',
