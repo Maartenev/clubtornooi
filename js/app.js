@@ -38,6 +38,7 @@ const ui = {
   indeling: 'auto', // dubbel: 'auto' of 'hand'
   aantalPoules: null, // dubbel, handmatig
   selectie: [], // dubbel, handmatig: aangeduide ploegen
+  teamSpelers: [], // dubbel, ploegen samenstellen: aangeduide spelers
 };
 let store;
 
@@ -138,9 +139,9 @@ function navHtml() {
     <button class="terug-knop" data-actie="naar-start" aria-label="Alle tornooien"><span aria-hidden="true">←</span><span class="tekst"> Alle tornooien</span></button>
     <div class="tornooi-kop"><small class="type">${t.type === 'dubbel' ? 'DUBBEL' : 'ENKEL'}</small><b>${esc(t.naam)}</b><small>Seizoen ${esc(store.seizoen.naam)} · ${datumTekst(t.datum)}</small></div>` : '';
   return `
-    <div class="logo">
-      <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="12" fill="none" stroke="#F08C2E" stroke-width="2.5"/><circle cx="14" cy="14" r="4" fill="#F08C2E"/></svg>
-      <div><b>Clubtornooien</b><small>Tafeltennis</small></div>
+    <div class="logo club-logo">
+      <span class="logo-tegel"><img src="icons/logo.jpg" alt="Logo KTTK Pingouin" width="207" height="289"></span>
+      <b>KTTK Pingouin</b>
     </div>
     ${kop}
     ${lijst.map((n, i) => knop(n, i + 1)).join('')}
@@ -361,6 +362,7 @@ function pouleUitslagHtml(poule, stand) {
         ${kanHoger ? `<button class="knop klein" data-actie="hoger" data-poule="${poule.id}" data-id="${r.id}" aria-label="${esc(naam(r.id))} hoger zetten">▲ hoger</button>` : ''}</span>
       <span class="r stil">${r.gespeeld}</span>
       <span class="r stil">${r.setsGewonnen}-${r.setsVerloren}</span>
+      <span class="r stil">${r.gewonnen}-${r.gespeeld - r.gewonnen}</span>
       <span class="r vet" style="font-size:17px">${r.punten}</span>
     </div>`;
   }).join('');
@@ -376,7 +378,7 @@ function pouleUitslagHtml(poule, stand) {
       </section>
       <section class="kaart smal" aria-label="Stand">
         <div class="kaart-kop donker"><span>Stand ${esc(poule.naam)}</span><small>${stand.open ? `${stand.open} wedstrijden open` : 'afgewerkt'}</small></div>
-        <div class="rij-kop stand-grid"><span>#</span><span>${isDubbel() ? 'Ploeg' : 'Speler'}</span><span class="r">Gesp.</span><span class="r">Sets</span><span class="r">Punten</span></div>
+        <div class="rij-kop stand-grid"><span>#</span><span>${isDubbel() ? 'Ploeg' : 'Speler'}</span><span class="r">Gesp.</span><span class="r">Sets</span><span class="r" title="Gewonnen en verloren wedstrijden">Matchen</span><span class="r">Punten</span></div>
         ${rijen}
         <div class="rij" style="font-size:13px;color:var(--inkt-2);line-height:1.5;display:block">Per wedstrijd 5 punten: 3-0 = 5/0, 3-1 = 4/1, 3-2 = 3/2. Gelijk: onderling resultaat, dan setverhouding.</div>
         ${gelijk}${beslist}
@@ -546,7 +548,8 @@ function ploegenHtml(ronde) {
   const ploegen = store.ploegen();
   const bezet = new Set(ploegen.flatMap((p) => [p.spelerA, p.spelerB]));
   const vrij = store.spelers().filter((s) => !bezet.has(s.id));
-  const opties = `<option value="">Kies een speler</option>${vrij.map((s) => `<option value="${s.id}">${esc(s.naam)} (${s.klassement})</option>`).join('')}`;
+  ui.teamSpelers = ui.teamSpelers.filter((id) => vrij.some((s) => s.id === id));
+  const gekozen = ui.teamSpelers.length;
   const n = ploegen.length;
   const hint = n < 2 ? 'minstens 2 ploegen nodig' : n <= 5 ? '1 poule, de stand is de eindstand' : n <= 8 ? '2 poules, daarna halve finales en finale' : 'meer dan 8 ploegen: kies zelf de poulegrootte';
   const kaarten = ploegen.map((p, i) => `
@@ -556,18 +559,35 @@ function ploegenHtml(ronde) {
       <span class="stil" style="font-size:13px;white-space:nowrap" title="Handicapwaarde van de ploeg">waarde ${ploegTotaal(p)}</span>
       <button class="icoon-knop" data-actie="verwijder-ploeg" data-id="${p.id}" aria-label="Ploeg ${i + 1} verwijderen">${prullenbak}</button>
     </div>`).join('');
+  const spelers = vrij.map((s) => {
+    const aan = ui.teamSpelers.includes(s.id);
+    return `<button class="keuze speler-keuze" data-actie="kies-teamspeler" data-id="${s.id}" aria-pressed="${aan}">
+      <span class="vak">${aan ? vink : ''}</span><span class="naam">${esc(s.naam)}</span><span>${s.klassement}</span>
+    </button>`;
+  }).join('');
+  const status = gekozen === 2 ? 'Klaar: tik op Bevestig team.' : gekozen > 2 ? `${gekozen} spelers aangeduid: duid er precies 2 aan.` : `${gekozen} van 2 spelers aangeduid`;
   return `
-    <form class="balk ploeg-form" data-form="ploeg">
-      <label>Speler 1<select name="a" required>${opties}</select></label>
-      <label>Speler 2<select name="b" required>${opties}</select></label>
-      <button class="knop primair">+ Ploeg toevoegen</button>
-    </form>
     <div class="kopregel" style="align-items:center">
       <div class="vet" style="font-size:17px">${n} ploegen geregistreerd <span class="stil" style="font-weight:400;font-size:15px">· ${hint}</span></div>
       <button class="knop primair" data-actie="sub" data-soort="dubbel" data-sub="poules">Naar poules maken →</button>
     </div>
     ${isVerouderd(ronde) ? '<div class="let-op" role="status">De ploegen zijn gewijzigd sinds de poules gemaakt werden. Maak de poules opnieuw.</div>' : ''}
-    ${n ? `<div class="ploegen-grid">${kaarten}</div>` : '<div class="kaart leeg">Nog geen ploegen. Kies hierboven twee spelers.</div>'}
+    <div class="team-kolommen">
+      <section class="kaart team-kolom" aria-label="Samengestelde ploegen">
+        <div class="kaart-kop donker"><span>Ploegen</span><small>${n} ${n === 1 ? 'ploeg' : 'ploegen'}</small></div>
+        <div class="team-lijst">${kaarten || '<div class="kolom-leeg">Nog geen ploegen. Duid rechts 2 spelers aan en tik op <strong>Bevestig team</strong>.</div>'}</div>
+      </section>
+      <section class="kaart team-kolom" aria-label="Spelers">
+        <div class="kaart-kop" style="align-items:center;flex-wrap:wrap">
+          <span style="font-weight:400;color:var(--inkt-2)">${status}</span>
+          <span style="display:flex;gap:8px;margin-left:auto">
+            ${gekozen ? '<button class="knop klein" data-actie="wis-teamspelers">Wissen</button>' : ''}
+            <button class="knop primair" data-actie="bevestig-team" ${gekozen === 2 ? '' : 'disabled'}>Bevestig team</button>
+          </span>
+        </div>
+        <div class="team-lijst">${spelers || '<div class="kolom-leeg">Alle spelers zitten in een ploeg.</div>'}</div>
+      </section>
+    </div>
     <p class="stil" style="margin:0;font-size:13px">Handicap: NG = 0, E6 = 1, E4 = 2 … A = 17. Per ploeg worden beide waarden opgeteld; het verschil tussen twee ploegen ÷ 4, afgerond (0,5 wordt 1), is de voorsprong per set voor de zwakste ploeg.</p>`;
 }
 
@@ -709,7 +729,7 @@ const acties = {
     ui.scherm = isDubbel() ? 'dubbel' : 'voorronde';
     ui.sub = { voorronde: 'deelnemers', finale: 'deelnemers', troostfinale: 'deelnemers', dubbel: 'ploegen' };
     ui.pouleTab = { voorronde: 0, finale: 0, troostfinale: 0, dubbel: 0 };
-    ui.indeling = 'auto'; ui.selectie = []; ui.aantalPoules = null;
+    ui.indeling = 'auto'; ui.selectie = []; ui.aantalPoules = null; ui.teamSpelers = [];
     document.getElementById('main').scrollTop = 0;
   },
   'nieuw-tornooi'() { ui.nieuwTornooi = !ui.nieuwTornooi; ui.bewerkTornooi = null; },
@@ -764,6 +784,19 @@ const acties = {
     zetDubbelPoules(ronde, huidigeGroepen(ronde, aantalPoulesHand(ronde)).map(() => []));
   },
   'wis-selectie'() { ui.selectie = []; },
+  'kies-teamspeler'(el) {
+    const id = el.dataset.id;
+    ui.teamSpelers = ui.teamSpelers.includes(id) ? ui.teamSpelers.filter((x) => x !== id) : ui.teamSpelers.concat([id]);
+  },
+  'wis-teamspelers'() { ui.teamSpelers = []; },
+  'bevestig-team'() {
+    if (ui.teamSpelers.length !== 2) return;
+    try {
+      store.voegPloegToe(ui.teamSpelers[0], ui.teamSpelers[1]);
+      ui.teamSpelers = [];
+      toon('Ploeg toegevoegd.');
+    } catch (err) { toon(err.message); }
+  },
   sub(el) { ui.sub[el.dataset.soort] = el.dataset.sub; },
   pouletab(el) { ui.pouleTab[el.dataset.soort] = Number(el.dataset.i); },
   bewerk(el) { ui.bewerk = el.dataset.id; },
