@@ -34,6 +34,10 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .zij { width: 232px; flex-shrink: 0; background: var(--inkt); color: #fff; padding: 24px 14px; display: flex; flex-direction: column; gap: 6px; overflow-y: auto; }
 .logo { display: flex; align-items: center; gap: 10px; padding: 0 8px 20px; }
 .logo b { font-size: 18px; display: block; }
+.club-logo { flex-direction: column; align-items: center; gap: 10px; padding: 4px 8px 18px; text-align: center; }
+.club-logo .logo-tegel { width: 104px; height: 104px; border-radius: 18px; background: #fff; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.club-logo img { height: 92px; width: auto; display: block; }
+.club-logo b { font-size: 17px; letter-spacing: .01em; }
 .logo small { font-size: 13px; color: #AEB8C2; }
 .nav-knop { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 0 12px; border: 0; border-radius: 10px; background: transparent; color: #D5DCE3; text-align: left; width: 100%; }
 .nav-knop .nr { width: 24px; height: 24px; border-radius: 12px; border: 1px solid var(--stil); font-size: 13px; font-weight: 600; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
@@ -85,7 +89,7 @@ h2 { margin: 0; font-size: 18px; }
 .vet { font-weight: 700; }
 
 .spelers-grid { grid-template-columns: minmax(0, 2fr) 210px 150px 60px; }
-.stand-grid { grid-template-columns: 28px minmax(0, 1fr) 44px 56px 56px; }
+.stand-grid { grid-template-columns: 24px minmax(0, 1fr) 40px 44px 60px 48px; gap: 8px; }
 .sel-grid { grid-template-columns: 36px minmax(0, 1.6fr) minmax(0, 1fr) 84px 92px 80px 124px; }
 
 input[type="text"], select { min-height: 44px; padding: 0 10px; border: 1px solid #C9D1D9; border-radius: 8px; background: #fff; }
@@ -113,8 +117,8 @@ input[type="text"] { width: 100%; }
 
 /* uitslagen */
 .twee { display: flex; gap: 18px; align-items: flex-start; flex-wrap: wrap; }
-.twee > .groot { flex: 1 1 540px; min-width: 0; }
-.twee > .smal { flex: 1 1 320px; max-width: 400px; }
+.twee > .groot { flex: 1 1 480px; min-width: 0; }
+.twee > .smal { flex: 1 1 400px; max-width: 470px; }
 .wedstrijd { display: flex; align-items: center; gap: 12px; padding: 10px 18px; border-top: 1px solid var(--lijn-2); flex-wrap: wrap; }
 .wedstrijd .nr { width: 28px; color: var(--stil); font-size: 13px; font-weight: 600; }
 .wedstrijd .namen { flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
@@ -171,6 +175,12 @@ input[type="text"] { width: 100%; }
 /* dubbel */
 .ploeg-form { align-items: flex-end; }
 .ploeg-form label { flex: 1 1 220px; }
+.team-kolommen { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.team-kolom { display: flex; flex-direction: column; }
+.team-lijst { display: flex; flex-direction: column; gap: 8px; padding: 12px; max-height: 62vh; overflow-y: auto; }
+.speler-keuze { min-height: 52px; }
+.speler-keuze[aria-pressed="true"] { background: #D6E6FA; }
+@media (max-width: 900px) { .team-kolommen { grid-template-columns: 1fr; } }
 .ploegen-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 10px; }
 .ploeg { display: flex; align-items: center; gap: 12px; padding: 10px 10px 10px 14px; background: #fff; border: 1px solid var(--lijn); border-radius: 12px; }
 .ploeg .namen { flex: 1; display: flex; flex-direction: column; }
@@ -187,7 +197,9 @@ input[type="text"] { width: 100%; }
   .terug-knop .tekst, .tornooi-kop { display: none; }
   .terug-knop { justify-content: center; padding: 0; }
   .zij { width: 76px; padding: 16px 8px; }
-  .zij .logo div, .nav-knop .tekst, .zij .voet { display: none; }
+  .zij .logo div, .nav-knop .tekst, .zij .voet, .club-logo b { display: none; }
+  .club-logo .logo-tegel { width: 56px; height: 56px; border-radius: 12px; }
+  .club-logo img { height: 48px; }
   .nav-knop { justify-content: center; padding: 0; }
   main { padding: 20px 16px 40px; }
   .toevoegen { grid-template-columns: 1fr 1fr; }
